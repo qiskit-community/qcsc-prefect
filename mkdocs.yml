@@ -94,6 +94,7 @@ nav:
       - QFw Device Configuration: howto/howto_setup_qfw_device_configuration.md
       - QFw Resource Block: howto/howto_setup_qfw_resource_block.md
       - One-GPU Job on ROQUO: howto/howto_run_gpu_job_on_roquo.md
+      - Solves in One Slurm Allocation: howto/howto_run_solvers_in_one_allocation_slurm.md
       - Quantum Sources: howto/howto_use_quantum_source.md
   - Reference:
       - PyPI Release Guide: release.md
