@@ -388,3 +388,10 @@ def test_create_sbd_blocks_defaults_to_restricted_integrals(saved, tmp_path):
     }
     assert _block(saved, "hpc").executable_map == {"sbd_solver": EXE}
     assert _block(saved, "solver").integrals == "restricted"
+
+
+@pytest.mark.parametrize("do_rdm", [False, True])
+def test_create_sbd_blocks_passes_do_rdm(saved, tmp_path, do_rdm):
+    kwargs = {} if not do_rdm else {"do_rdm": True}
+    mod.create_sbd_blocks(hpc_target="local", root_dir=str(tmp_path), sbd_executable=EXE, **kwargs)
+    assert _block(saved, "solver").do_rdm is do_rdm

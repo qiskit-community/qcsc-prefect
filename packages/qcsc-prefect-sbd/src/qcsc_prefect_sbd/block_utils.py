@@ -63,6 +63,7 @@ def create_sbd_blocks(
     carryover_type: int = 1,
     solver_mode: Literal["cpu", "gpu"] = "cpu",
     integrals: Literal["restricted", "unrestricted"] = "restricted",
+    do_rdm: bool = False,
     slurm_memory: str | None = None,
     gfscache: str | None = None,
     spack_modules: list[str] | None = None,
@@ -262,6 +263,7 @@ def create_sbd_blocks(
         carryover_type=carryover_type,
         solver_mode=solver_mode,
         integrals=integrals,
+        do_rdm=do_rdm,
     ).save(solver_block_name, overwrite=True)
 
     return {

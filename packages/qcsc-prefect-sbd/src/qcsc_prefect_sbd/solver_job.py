@@ -41,10 +41,21 @@ class SBDResult:
     """The 2D array of bool representations of the alpha carryover bitstrings."""
 
     rdm1: np.ndarray | None = None
-    """Spin-summed 1-particle reduced density matrix."""
+    """Spin-summed 1-particle reduced density matrix, ``(norb, norb)``.
+
+    Set with ``SBDSolverJob.do_rdm`` and restricted integrals; None otherwise. Same convention
+    as PySCF's ``make_rdm1`` (and ``SCIState.rdm(rank=1, spin_summed=True)``):
+    ``rdm1[p, q] = <q^dag p>``.
+    """
 
     rdm2: np.ndarray | None = None
-    """Spin-summed 2-particle reduced density matrix."""
+    """Spin-summed 2-particle reduced density matrix, ``(norb,) * 4``.
+
+    Set with ``SBDSolverJob.do_rdm`` and restricted integrals; None otherwise. Same convention
+    as PySCF's ``make_rdm12``: ``rdm2[p, q, r, s] = <p^dag r^dag s q>`` summed over spins, so
+    the electronic energy is ``einsum("pq,pq", h1, rdm1) + einsum("pqrs,pqrs", h2, rdm2) / 2``
+    with chemist-notation ``h2``.
+    """
 
     carryover_bitstrings_b: np.ndarray | None = None
     """Beta carryover bitstrings, same layout as ``carryover_bitstrings``.
@@ -60,6 +71,20 @@ class SBDResult:
     None for a restricted driver built before the layout check, which reports nothing. Such
     a result is not verified: a warning is logged, and its energy cannot be confirmed to be
     correct (see the README section on drivers built before the check).
+    """
+
+    rdm1s: tuple[np.ndarray, np.ndarray] | None = None
+    """Alpha and beta 1-particle reduced density matrices, as PySCF's ``make_rdm1s``.
+
+    Set with ``SBDSolverJob.do_rdm`` for both kinds of integrals; None otherwise.
+    """
+
+    rdm2s: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+    """The ``(aa, ab, bb)`` blocks of the 2-particle reduced density matrix, as PySCF's
+    ``make_rdm12s``.
+
+    Set with ``SBDSolverJob.do_rdm`` and unrestricted integrals, where the alpha and beta
+    orbitals differ and the spin sum ``rdm2`` is not defined; None otherwise.
     """
 
     @property
@@ -99,7 +124,7 @@ def _build_solver_args(solver: "SBDSolverJob", *, separate_beta: bool = False) -
         "--carryover_type",
         str(solver.carryover_type),
         "--rdm",
-        "0",
+        "1" if solver.do_rdm else "0",
     ]
     # --dump_matrix_form_wf is not passed: it writes the full CI wavefunction as text, which
     # nothing reads, and at large subspaces the dump (tens of GB) can stall the solver on I/O
@@ -259,6 +284,22 @@ def _read_carryover_bin(path: Path, norb: int) -> np.ndarray:
     return bits.astype(bool)
 
 
+def _read_rdm_bin(path: Path, norb: int, rank: int) -> np.ndarray:
+    """Read an RDM file the driver writes with ``--rdm 1`` (float64, row-major)."""
+    if not path.is_file():
+        # A driver built before the RDM output ignores --rdm and writes no RDM files.
+        raise FileNotFoundError(
+            f"{path} is missing. The SBD binary does not write RDMs (--rdm); rebuild it from "
+            "native/main.cc."
+        )
+    data = np.fromfile(path, dtype=np.float64)
+    if data.size != norb**rank:
+        raise ValueError(
+            f"{path.name} holds {data.size} values; expected {norb**rank} for norb={norb}."
+        )
+    return data.reshape((norb,) * rank)
+
+
 def _check_build_info(work_dir: Path, expected: str) -> str | None:
     """Compare the layout the driver reported with the one the input was written for.
 
@@ -300,6 +341,7 @@ def _read_files(
     norb: int,
     separate_beta: bool = False,
     integrals: str = "restricted",
+    do_rdm: bool = False,
 ) -> SBDResult:
     logger = get_run_logger()
     reported = _check_build_info(work_dir, LAYOUTS[integrals])
@@ -326,14 +368,28 @@ def _read_files(
     logger.debug("Reading davidson_energy.txt file.")
     energy = float(np.loadtxt(work_dir / "davidson_energy.txt").item())
 
+    rdm1 = rdm2 = rdm1s = rdm2s = None
+    if do_rdm:
+        logger.debug("Reading RDM files.")
+        rdm1s = tuple(_read_rdm_bin(work_dir / f"rdm1_{s}.bin", norb, 2) for s in "ab")
+        if integrals == "unrestricted":
+            rdm2s = tuple(
+                _read_rdm_bin(work_dir / f"rdm2_{b}.bin", norb, 4) for b in ("aa", "ab", "bb")
+            )
+        else:
+            rdm1 = rdm1s[0] + rdm1s[1]
+            rdm2 = _read_rdm_bin(work_dir / "rdm2.bin", norb, 4)
+
     return SBDResult(
         energy=energy,
         orbital_occupancies=(occa, occb),
         carryover_bitstrings=carryover,
         carryover_bitstrings_b=carryover_b,
-        rdm1=None,
-        rdm2=None,
+        rdm1=rdm1,
+        rdm2=rdm2,
         integrals=reported,
+        rdm1s=rdm1s,
+        rdm2s=rdm2s,
     )
 
 
@@ -451,6 +507,16 @@ class SBDSolverJob(Block):
             "Integral layout of the SBD binary. 'restricted' for the default build; "
             "'unrestricted' for a -D_UHF build (UHF=1 build script), which takes separate "
             "alpha/beta integrals. run() rejects input of the other kind before any job."
+        ),
+    )
+    do_rdm: bool = Field(
+        default=False,
+        title="RDM Output",
+        description=(
+            "Compute the full 1- and 2-particle RDMs (SBD --rdm 1) and return them in "
+            "SBDResult (rdm1, rdm2 and rdm1s for restricted integrals; rdm1s and rdm2s for "
+            "unrestricted). Each 2-RDM file takes 8 * norb**4 bytes in the job directory. "
+            "Off by default, when SBD computes only the orbital occupancies."
         ),
     )
 
@@ -581,4 +647,5 @@ async def _run_sbd_inner(
         norb=norb,
         separate_beta=separate_beta,
         integrals=solver.integrals,
+        do_rdm=solver.do_rdm,
     )

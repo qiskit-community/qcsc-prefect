@@ -191,6 +191,44 @@ def test_uhf_driver_occupancies_match_the_fci_density(tmp_path):
     np.testing.assert_allclose(result.orbital_occupancies[1], np.diag(dm_b), atol=1e-6)
 
 
+@pytest.mark.parametrize("ranks", [1, 2])
+@pytest.mark.parametrize("name", list(MOLECULES))
+def test_uhf_driver_rdms_match_fci(tmp_path, name, ranks):
+    p = uhf_problem(name)
+    prep_unrestricted(tmp_path, p)
+    solver = solver_job.SBDSolverJob(
+        root_dir=str(tmp_path), integrals="unrestricted", do_rdm=True, **TIGHT
+    )
+    run = run_driver(
+        UHF_BINARY, tmp_path, solver_job._build_solver_args(solver, separate_beta=True), ranks
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    result = solver_job._read_files(
+        work_dir=tmp_path,
+        norb=p.norb,
+        separate_beta=True,
+        integrals="unrestricted",
+        do_rdm=True,
+    )
+    fs = direct_uhf.FCISolver()
+    fs.conv_tol = 1e-12
+    h1 = (p.h1_a, p.h1_b)
+    h2 = (p.h2_aa, p.h2_ab, p.h2_bb)
+    _, civec = fs.kernel(h1, h2, p.norb, p.nelec)
+    dm1s, dm2s = fs.make_rdm12s(civec, p.norb, p.nelec)
+    for got, expected in zip(result.rdm1s, dm1s, strict=True):
+        np.testing.assert_allclose(got, expected, atol=1e-6)
+    for got, expected in zip(result.rdm2s, dm2s, strict=True):
+        np.testing.assert_allclose(got, expected, atol=1e-6)
+    # The spin sum is not defined for different alpha and beta orbitals.
+    assert result.rdm1 is None and result.rdm2 is None
+    energy = sum(np.einsum("pq,pq", h, d) for h, d in zip(h1, result.rdm1s, strict=True))
+    energy += 0.5 * np.einsum("pqrs,pqrs", p.h2_aa, result.rdm2s[0])
+    energy += np.einsum("pqrs,pqrs", p.h2_ab, result.rdm2s[1])
+    energy += 0.5 * np.einsum("pqrs,pqrs", p.h2_bb, result.rdm2s[2])
+    assert energy == pytest.approx(result.energy, abs=1e-8)
+
+
 def test_uhf_driver_in_a_subspace_is_variational_and_above_fci(tmp_path):
     # A product subspace with the Hartree-Fock string first in each spin: the energy lies
     # between FCI and the UHF reference, which the subspace contains.

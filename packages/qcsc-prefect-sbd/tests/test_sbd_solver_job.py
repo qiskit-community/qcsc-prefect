@@ -34,10 +34,11 @@ SAVED_DATA = {
     "carryover_ratio": 0.1,
     "solver_mode": "gpu",
 }
-# Schema checksum of the current class, with the carryover_type and integrals fields. A change
-# here means saving the block registers a new schema version. Adding integrals changed it from
-# sha256:f5f57489e6d89ed3dbcf3bae556df81d79a523c1.
-SCHEMA_CHECKSUM = "sha256:81eabbeb342646c571dfed9b3917302d94374277"
+# Schema checksum of the current class, with the carryover_type, integrals and do_rdm fields. A
+# change here means saving the block registers a new schema version. Adding integrals changed it
+# from sha256:f5f57489e6d89ed3dbcf3bae556df81d79a523c1, and adding do_rdm from
+# sha256:81eabbeb342646c571dfed9b3917302d94374277.
+SCHEMA_CHECKSUM = "sha256:b8e4e44b6e2377a826bcee6e5430c8ebe9a1b6f4"
 
 
 @pytest.fixture(autouse=True)
@@ -235,6 +236,70 @@ def test_solver_args(mode, extra):
     assert args[-1] == "--y"
 
 
+def test_solver_args_ask_for_rdms_with_do_rdm():
+    solver = SBDSolverJob(root_dir="/work", do_rdm=True)
+    args = mod._build_solver_args(solver)
+    assert args[args.index("--rdm") + 1] == "1"
+
+
+def test_a_block_saved_without_do_rdm_does_not_ask_for_rdms():
+    assert SBDSolverJob.model_validate({"root_dir": "/work"}).do_rdm is False
+
+
+def write_rdms(work_dir: Path, norb: int, names: list[str]) -> dict[str, np.ndarray]:
+    rng = np.random.default_rng(3)
+    arrays = {}
+    for name in names:
+        shape = (norb,) * (2 if name.startswith("rdm1") else 4)
+        arrays[name] = rng.normal(size=shape)
+        arrays[name].tofile(work_dir / f"{name}.bin")
+    return arrays
+
+
+def test_read_files_reads_the_restricted_rdms(tmp_path: Path):
+    write_outputs(tmp_path, b"")
+    rdms = write_rdms(tmp_path, 3, ["rdm1_a", "rdm1_b", "rdm2"])
+
+    assert mod._read_files(work_dir=tmp_path, norb=3).rdm1 is None
+    result = mod._read_files(work_dir=tmp_path, norb=3, do_rdm=True)
+    np.testing.assert_array_equal(result.rdm1s[0], rdms["rdm1_a"])
+    np.testing.assert_array_equal(result.rdm1s[1], rdms["rdm1_b"])
+    np.testing.assert_array_equal(result.rdm1, rdms["rdm1_a"] + rdms["rdm1_b"])
+    np.testing.assert_array_equal(result.rdm2, rdms["rdm2"])
+    assert result.rdm2s is None
+
+
+def test_read_files_reads_the_unrestricted_rdm_blocks(tmp_path: Path):
+    write_outputs(tmp_path, b"")
+    (tmp_path / "carryover_b.bin").write_bytes(b"")
+    (tmp_path / "sbd_build_info.txt").write_text("integrals=SBD_UHF_INTERLEAVED\n")
+    rdms = write_rdms(tmp_path, 3, ["rdm1_a", "rdm1_b", "rdm2_aa", "rdm2_ab", "rdm2_bb"])
+
+    result = mod._read_files(
+        work_dir=tmp_path, norb=3, separate_beta=True, integrals="unrestricted", do_rdm=True
+    )
+    assert result.rdm1 is None and result.rdm2 is None
+    for got, name in zip(result.rdm1s, ["rdm1_a", "rdm1_b"], strict=True):
+        np.testing.assert_array_equal(got, rdms[name])
+    for got, name in zip(result.rdm2s, ["rdm2_aa", "rdm2_ab", "rdm2_bb"], strict=True):
+        np.testing.assert_array_equal(got, rdms[name])
+
+
+def test_read_files_requires_the_rdm_files_with_do_rdm(tmp_path: Path):
+    # A driver built before the RDM output ignores --rdm.
+    write_outputs(tmp_path, b"")
+    with pytest.raises(FileNotFoundError, match="does not write RDMs"):
+        mod._read_files(work_dir=tmp_path, norb=3, do_rdm=True)
+
+
+def test_read_files_rejects_an_rdm_file_of_the_wrong_size(tmp_path: Path):
+    write_outputs(tmp_path, b"")
+    write_rdms(tmp_path, 3, ["rdm1_a", "rdm1_b"])
+    np.zeros(3**4 - 1).tofile(tmp_path / "rdm2.bin")
+    with pytest.raises(ValueError, match="rdm2.bin holds 80 values; expected 81"):
+        mod._read_files(work_dir=tmp_path, norb=3, do_rdm=True)
+
+
 @pytest.mark.parametrize("carryover_type", [0, 2, 3])
 def test_solver_args_pass_the_carryover_type(carryover_type):
     solver = SBDSolverJob(root_dir="/work", carryover_type=carryover_type)
@@ -292,6 +357,35 @@ def test_run_sbd_inner_runs_through_block_executor(monkeypatch, tmp_path: Path):
     assert not (Path(executed["work_dir"]) / "BetaDets.bin").exists()
     assert "--bdetfile" not in executed["user_args"]
     assert result.carryover_bitstrings_b is None
+
+
+def test_run_sbd_inner_returns_the_rdms_with_do_rdm(monkeypatch, tmp_path: Path):
+    executed = {}
+
+    async def fake_run_job_from_blocks(**kwargs):
+        executed.update(kwargs)
+        write_outputs(kwargs["work_dir"], b"")
+        write_rdms(kwargs["work_dir"], 3, ["rdm1_a", "rdm1_b", "rdm2"])
+        return SimpleNamespace(exit_status=0)
+
+    monkeypatch.setattr(mod, "run_job_from_blocks", fake_run_job_from_blocks)
+    solver = SBDSolverJob(root_dir=str(tmp_path / "sbd_jobs"), do_rdm=True)
+
+    result = asyncio.run(
+        mod._run_sbd_inner.fn(
+            solver=solver,
+            ci_strings=(np.array([0b011]), np.array([0b011])),
+            one_body_tensor=np.eye(3),
+            two_body_tensor=np.zeros((3,) * 4),
+            norb=3,
+            nelec=(2, 2),
+        )
+    )
+
+    args = executed["user_args"]
+    assert args[args.index("--rdm") + 1] == "1"
+    assert result.rdm1.shape == (3, 3)
+    assert result.rdm2.shape == (3,) * 4
 
 
 def test_run_sbd_inner_passes_separate_beta_for_an_open_shell_subspace(monkeypatch, tmp_path: Path):

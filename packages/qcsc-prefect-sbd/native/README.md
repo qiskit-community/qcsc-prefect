@@ -70,7 +70,8 @@ at the rebuilt binaries; see "Drivers built before the layout check" in
 After building the CPU executable, run them with:
 
 ```bash
-SBD_NATIVE_BINARY="$(realpath ./diag)" python -m pytest ../tests/test_sbd_native.py -q
+SBD_NATIVE_BINARY="$(realpath ./diag)" \
+  python -m pytest ../tests/test_sbd_native.py ../tests/test_sbd_native_rdm.py -q
 SBD_NATIVE_BINARY="$(realpath ./diag)" SBD_NATIVE_UHF_BINARY="$(realpath ./diag_uhf)" \
   python -m pytest ../tests/test_sbd_native_uhf.py -q
 ```
@@ -79,8 +80,11 @@ SBD_NATIVE_BINARY="$(realpath ./diag)" SBD_NATIVE_UHF_BINARY="$(realpath ./diag_
 `SBD_NATIVE_OMP_THREADS` (default 1) sets its OpenMP threads per rank. For the GPU drivers, see
 [Running the native tests on GPUs](#running-the-native-tests-on-gpus).
 
-`test_sbd_native_uhf.py` compares the UHF driver's full-space energies for an open-shell and a
-broken-symmetry molecule with PySCF FCI, and checks the layout table above.
+`test_sbd_native_uhf.py` compares the UHF driver's full-space energies and RDMs for an open-shell
+and a broken-symmetry molecule with PySCF FCI, and checks the layout table above.
+`test_sbd_native_rdm.py` compares the restricted driver's full-space RDMs with PySCF FCI for a
+closed-shell and an open-shell molecule, and checks that the RDMs of a smaller subspace give
+the Davidson energy.
 
 The tests launch one and two MPI ranks locally, without a scheduler or QPU. CI builds
 the CPU driver with Open MPI and OpenBLAS and runs the same tests on Ubuntu. Fugaku's
@@ -95,6 +99,17 @@ The modified program generates the following output files:
 - `carryover.bin`: Carryover bitstrings in `uint8` format with big-endian ordering
 - `carryover_b.bin`: Beta carryover bitstrings in the same format, only with `--bdetfile`
 - `sbd_build_info.txt`: The integral layout of the build (`integrals=RESTRICTED` or `integrals=SBD_UHF_INTERLEAVED`)
+
+With `--rdm` other than 0 (`SBDSolverJob.do_rdm`), SBD computes the full 1- and 2-particle
+reduced density matrices instead of only the occupancies, and the driver also writes them as
+raw `float64` values in host byte order, row-major, in the index order of PySCF's
+`make_rdm1s` / `make_rdm12s` (`dm1[p,q] = <q^dag p>`, `dm2[p,q,r,s] = <p^dag r^dag s q>`):
+- `rdm1_a.bin`, `rdm1_b.bin`: alpha and beta 1-RDMs, `norb**2` values each
+- `rdm2.bin` (restricted build): the 2-RDM summed over spins, `norb**4` values
+- `rdm2_aa.bin`, `rdm2_ab.bin`, `rdm2_bb.bin` (`-D_UHF` build): the spin blocks of the 2-RDM,
+  `norb**4` values each; the alpha and beta orbitals differ, so there is no spin sum
+
+A 2-RDM file takes `8 * norb**4` bytes (190 MB at 70 orbitals).
 
 These files are consumed by the Prefect integration block to construct a corresponding Python data class.
 

@@ -80,6 +80,28 @@ Each determinant must also have `nelec[0]` (alpha) or `nelec[1]` (beta) set bits
 set must not repeat a determinant. The FCIDUMP has no core energy, so `energy` is the
 electronic energy, as with the DICE solver.
 
+## Reduced density matrices
+
+With `do_rdm=True` (a field of `SBDSolverJob`, also an argument of `create_sbd_blocks`), the
+driver computes the full 1- and 2-particle reduced density matrices of the Davidson state, and
+`run` returns them in PySCF's conventions, the same as `SCIState.rdm` of qiskit-addon-sqd:
+
+| `SBDResult` field | restricted integrals | unrestricted integrals |
+| --- | --- | --- |
+| `rdm1` | spin-summed 1-RDM, as `make_rdm1` | None |
+| `rdm2` | spin-summed 2-RDM, as `make_rdm12` | None |
+| `rdm1s` | `(alpha, beta)` 1-RDMs, as `make_rdm1s` | the same |
+| `rdm2s` | None | `(aa, ab, bb)` 2-RDM blocks, as `make_rdm12s` |
+
+`rdm1[p, q] = <q^dag p>` and `rdm2[p, q, r, s] = <p^dag r^dag s q>`, so with chemist-notation
+`h2` the electronic energy is `einsum("pq,pq", h1, rdm1) + einsum("pqrs,pqrs", h2, rdm2) / 2`.
+With unrestricted integrals the alpha and beta orbitals differ, so only the spin blocks are
+returned. The default is `do_rdm=False`: SBD then computes only the orbital occupancies, which
+is cheaper, and every RDM field is None. The 2-RDM is written to the job directory and read
+back, `8 * norb**4` bytes per file (190 MB at 70 orbitals). A driver built before the RDM
+output ignores `--rdm`; `run` then raises `FileNotFoundError`, and the driver must be rebuilt
+from `native/main.cc`.
+
 ## Unrestricted (UHF) integrals
 
 A driver built with `UHF=1` (`native/diag_uhf`, compiled with SBD's `-D_UHF`) takes separate
