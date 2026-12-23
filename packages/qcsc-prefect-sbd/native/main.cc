@@ -258,6 +258,64 @@ int main(int argc, char * argv[]) {
       std::cout << "Number of beta carryover determinants: " << co_bdet.size() << std::endl;
       write_carryover("carryover_b.bin", co_bdet);
     }
+
+    /**
+       Reduced density matrices, with --rdm other than 0. SBD returns, for spins s and t,
+         one_p_rdm[s][i + L*j]                      = <c^dag_{i,s} c_{j,s}>
+         two_p_rdm[s + 2*t][i + L*j + L^2*k + L^3*l] = <c^dag_{i,s} c^dag_{j,t} c_{l,t} c_{k,s}>
+       (blocks 0 = aa, 1 = ba, 2 = ab, 3 = bb). They are written as raw doubles in host byte
+       order, row-major, in the index order of PySCF's make_rdm1s / make_rdm12s:
+         rdm1_a.bin, rdm1_b.bin          dm1[p,q] = <q^dag p>
+         rdm2.bin (restricted build)     dm2[p,q,r,s] = <p^dag r^dag s q>, summed over spins
+         rdm2_aa/ab/bb.bin (-D_UHF)      the same per spin block, alpha first in ab
+       The restricted build writes only the spin sum, which is what a restricted orbital
+       optimization needs; the alpha and beta orbitals of a -D_UHF build differ, so it writes
+       the blocks.
+    */
+    if( sbd_data.do_rdm != 0 && (one_p_rdm.size() < 2 || two_p_rdm.size() < 4) ) {
+      // No file is written, so the Python side reports the missing RDMs.
+      std::cerr << "[qcsc] ERROR: --rdm was given, but SBD returned no RDMs" << std::endl;
+    } else if( sbd_data.do_rdm != 0 ) {
+      const size_t n = static_cast<size_t>(L);
+      auto write_rdm1 = [&](const std::string & filename, const std::vector<double> & rdm) {
+        std::ofstream ofs(filename, std::ios::binary);
+        std::vector<double> row(n);
+        for(size_t p = 0; p < n; p++) {
+          for(size_t q = 0; q < n; q++) row[q] = rdm[q + n*p];
+          ofs.write(reinterpret_cast<const char*>(row.data()), n * sizeof(double));
+        }
+      };
+      // blocks lists the spin blocks summed into the file, by their two_p_rdm index.
+      auto write_rdm2 = [&](const std::string & filename, const std::vector<int> & blocks) {
+        std::ofstream ofs(filename, std::ios::binary);
+        std::vector<double> row(n);
+        for(size_t p = 0; p < n; p++) {
+          for(size_t q = 0; q < n; q++) {
+            for(size_t r = 0; r < n; r++) {
+              for(size_t s = 0; s < n; s++) {
+                const size_t idx = p + n*r + n*n*q + n*n*n*s;
+                double value = 0.0;
+                for(int b : blocks) value += two_p_rdm[b][idx];
+                row[s] = value;
+              }
+              ofs.write(reinterpret_cast<const char*>(row.data()), n * sizeof(double));
+            }
+          }
+        }
+      };
+      write_rdm1("rdm1_a.bin", one_p_rdm[0]);
+      write_rdm1("rdm1_b.bin", one_p_rdm[1]);
+#if defined(_UHF)
+      write_rdm2("rdm2_aa.bin", {0});
+      write_rdm2("rdm2_ab.bin", {2});
+      write_rdm2("rdm2_bb.bin", {3});
+      std::cout << "Wrote rdm1_a.bin, rdm1_b.bin, rdm2_aa.bin, rdm2_ab.bin, rdm2_bb.bin"
+                << std::endl;
+#else
+      write_rdm2("rdm2.bin", {0, 1, 2, 3});
+      std::cout << "Wrote rdm1_a.bin, rdm1_b.bin, rdm2.bin" << std::endl;
+#endif
+    }
   }
 
   /**

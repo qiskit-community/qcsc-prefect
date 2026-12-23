@@ -114,6 +114,7 @@ jobs:
           export SBD_NATIVE_BINARY="$PWD/packages/qcsc-prefect-sbd/native/diag"
           export SBD_NATIVE_UHF_BINARY="$PWD/packages/qcsc-prefect-sbd/native/diag_uhf"
           uv run --no-sync pytest -q packages/qcsc-prefect-sbd/tests/test_sbd_native.py \
+            packages/qcsc-prefect-sbd/tests/test_sbd_native_rdm.py \
             packages/qcsc-prefect-sbd/tests/test_sbd_native_uhf.py
 
   # Single required status check for branch protection, independent of the matrix.
