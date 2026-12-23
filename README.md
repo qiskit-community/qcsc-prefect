@@ -91,7 +91,8 @@ Full documentation: https://qiskit-community.github.io/qcsc-prefect/
   [SKQD](./algorithms/skqd/README.md),
   [SQD-DE](./docs/tutorials/run_sbd_closed_loop_workflow.md)
   ([Fugaku](./docs/tutorials/run_sbd_closed_loop_workflow_fugaku.md)),
-  [UHF-SQD](./docs/tutorials/run_uhf_sqd_closed_loop_workflow.md)
+  [UHF-SQD](./docs/tutorials/run_uhf_sqd_closed_loop_workflow.md),
+  [RHF-SQD](./algorithms/rhf_sqd/README.md)
 - **Use a solver:** [DICE](./docs/howto/howto_use_dice_prefect.md),
   [SBD](./packages/qcsc-prefect-sbd/README.md),
   [fulqrum](./docs/howto/howto_use_fulqrum_prefect.md);
