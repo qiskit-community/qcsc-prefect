@@ -28,7 +28,8 @@ qcsc-prefect/
 │   ├── sqd/
 │   ├── skqd/
 │   ├── sqd_de/
-│   └── uhf-sqd/
+│   ├── uhf-sqd/
+│   └── rhf_sqd/
 ├── examples/
 └── docs/
 ```

@@ -10,6 +10,7 @@ Their internals may change without notice.
 | [`skqd`](./skqd/README.md) | Sample once, then diagonalize | open | RHF | DICE, SBD |
 | [`sqd_de`](./sqd_de/README.md) | SQD with differential evolution of the circuit parameters | closed | RHF | SBD, DICE |
 | [`uhf-sqd`](./uhf-sqd/README.md) | The `sqd_de` loop on a broken-symmetry UHF reference | closed | UHF | unrestricted SBD |
+| [`rhf_sqd`](./rhf_sqd/README.md) | The `uhf-sqd` loop on a closed-shell RHF reference, with self-consistent recovery and K-batches | closed | RHF | SBD |
 
 ## Adding a Workflow
 
