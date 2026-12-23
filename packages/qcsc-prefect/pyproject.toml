@@ -9,6 +9,7 @@ description = "Meta-package for installing QCSC Prefect core packages"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
+license-files = ["LICENSE"]
 authors = [
     { name = "QCSC Prefect Contributors" },
 ]
